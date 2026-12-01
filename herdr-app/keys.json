@@ -91,5 +91,8 @@
     "cmd-left": "send:\u0001",
     "cmd-right": "send:\u0005",
     "cmd-backspace": "send:\u0015"
+  },
+  "layout:codee3-chat-blur": {
+    "ctrl-p": "layout.show:b6e94ca9b66d7ceaee34626ea51650f64"
   }
 }
