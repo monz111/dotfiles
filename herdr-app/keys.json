@@ -92,6 +92,12 @@
     "cmd-right": "send:\u0005",
     "cmd-backspace": "send:\u0015"
   },
+  "mod:browser-preview": {
+    "cmd-=": "browser-preview.zoom_in",
+    "cmd-+": "browser-preview.zoom_in",
+    "cmd--": "browser-preview.zoom_out",
+    "cmd-0": "browser-preview.zoom_reset"
+  },
   "layout:codee3-chat-blur": {
     "ctrl-p": "layout.toggle:b6e94ca9b66d7ceaee34626ea51650f64"
   }
