@@ -93,6 +93,6 @@
     "cmd-backspace": "send:\u0015"
   },
   "layout:codee3-chat-blur": {
-    "ctrl-p": "layout.show:b6e94ca9b66d7ceaee34626ea51650f64"
+    "ctrl-p": "layout.toggle:b6e94ca9b66d7ceaee34626ea51650f64"
   }
 }
