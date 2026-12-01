@@ -96,7 +96,10 @@
     "cmd-=": "browser-preview.zoom_in",
     "cmd-+": "browser-preview.zoom_in",
     "cmd--": "browser-preview.zoom_out",
-    "cmd-0": "browser-preview.zoom_reset"
+    "cmd-0": "browser-preview.zoom_reset",
+    "cmd-[": "browser-preview.back",
+    "cmd-]": "browser-preview.forward",
+    "cmd-r": "browser-preview.reload"
   },
   "layout:codee3-chat-blur": {
     "ctrl-p": "layout.toggle:b6e94ca9b66d7ceaee34626ea51650f64"
