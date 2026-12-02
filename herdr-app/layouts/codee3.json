@@ -81,6 +81,16 @@
           "content": {
             "mod": "sidebar-footer"
           }
+        },
+        {
+          "id": "pane-size",
+          "type": "block",
+          "size": {
+            "px": 0
+          },
+          "content": {
+            "mod": "pane-size"
+          }
         }
       ]
     },

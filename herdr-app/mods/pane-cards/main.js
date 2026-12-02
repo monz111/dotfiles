@@ -62,7 +62,7 @@ const pill = (base, size, r) => {
 };
 
 import { h_flex } from "gpui-base";
-import { panes, props, run, theme, home, spaces, shared, terminals } from "herdr";
+import { panes, props, run, theme, home, spaces, shared, setShared, terminals } from "herdr";
 
 // Fallback when spaces-cards hasn't published a tile color: same palette and hash as agents-cards.
 const TILES = ["#3b82f6", "#22c55e", "#f97316", "#a855f7", "#14b8a6", "#ec4899", "#eab308"];
@@ -81,6 +81,21 @@ function folder(cwd) {
 
 export default class Pane extends View {
   init() { this.hovered = false; }
+
+  // ペインの幅を shared("pane.widths") に書く（pane-size mod が境界を動かすときに読む。ペインの幅を読むAPIがないため）。
+  // 見出しはペインと同じ幅で描かれる。setShared はすべての mod を描き直すので、変わったときだけ、まとめて少し遅らせて書く
+  reportWidth(pane, width, cx) {
+    this.width = Math.round(width);
+    if (this.widthTimer) return;
+    this.widthTimer = true;
+    cx.timer.after(150, () => {
+      this.widthTimer = false;
+      const all = shared("pane.widths") ?? {};
+      if (all[pane] === this.width) return;
+      const live = new Set(panes().map((p) => p.pane));
+      setShared("pane.widths", { ...Object.fromEntries(Object.entries(all).filter(([k]) => live.has(k))), [pane]: this.width });
+    });
+  }
 
   me() {
     const p = panes().find((p) => p.pane === props()?.pane);
@@ -157,6 +172,7 @@ export default class Pane extends View {
       .border_color(t.border)
       .text_size(12)
       .on_hover((hovered, cx) => { this.hovered = hovered; cx.notify(); })
+      .on_size_change((size, cx) => this.reportWidth(pane, size.width, cx))
       .on_click(() => run("pane.focus", { pane }))
       .child(h_flex().size(24).flex_none().rounded(7).relative().children(gloss(tile, 24, 7)).items_center().justify_center()
         .child(icon(p.program, 14, "#ffffff") ?? div().text_size(11).font_bold().text_color("#ffffff").child([...name][0]?.toUpperCase() ?? "?")))
