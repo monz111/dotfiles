@@ -165,7 +165,20 @@ export default class Agents extends View {
     cx.timer.every(30000, (cx) => cx.notify());
     // keys.json's "agents-cards.next|prev". Herdr's agent.next/prev skip Chat panes (their terminal is parked,
     // so it's not in agents()), so this walks the list as shown and focuses each row's pane like a click does.
-    cx.spawn(async () => { for (;;) this.step(String(await nextCommand())); });
+    // "agents-cards.left|right" is pane.go that wraps to the far side at the edge (ctrl-h/l).
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const c = String(await nextCommand());
+        if (c === "left" || c === "right") await this.goWrap(cx, c); else this.step(c);
+      }
+    });
+  }
+
+  // Herdr's pane.go has no wrap and panes() has no geometry, so at the edge this walks back the other way to the end.
+  async goWrap(cx, dir) {
+    const at = () => focused()?.pane, go = async (d) => { const p = at(); run("pane.go", { direction: d }); await cx.sleep(30); return at() !== p; };
+    if (!at() || await go(dir)) return;
+    for (let i = 0; i < 20 && await go(dir === "left" ? "right" : "left"); i++);
   }
 
   step(c) {
