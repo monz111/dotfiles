@@ -80,6 +80,16 @@
           "content": {
             "mod": "pane-size"
           }
+        },
+        {
+          "id": "pane-memory",
+          "type": "block",
+          "size": {
+            "px": 0
+          },
+          "content": {
+            "mod": "pane-memory"
+          }
         }
       ]
     },
