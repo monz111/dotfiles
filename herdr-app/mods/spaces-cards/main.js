@@ -1,10 +1,10 @@
 // Copy of spaces-tiles with Codee3-style rows: bigger tiles, no own background (the sidebar gradient shows).
 // Workspace spaces: repo-launcher tiles (emoji, color), else stable colored avatars, worktrees under their checkout,
 // grouped by machine when more than one is known. Under a space's name, the repo
-// its first terminal is in now: branch, ahead/behind, changed files. Agent state lives in the agents list, not here. Click to
-// switch, right-click for its menu, drag to reorder.
+// its first terminal is in now: branch, ahead/behind, changed files. Under each space, its agents (moved here from
+// agents-cards): one line each with age and state, sub-agents under them. Click to switch, right-click for its menu, drag to reorder.
 
-import { View, div, svg } from "gpui-kit";
+import { View, div, image, svg } from "gpui-kit";
 // Codee3-style glossy tile, measured from its screenshots: a 1px light rim on top, a
 // smooth light-to-dark vertical gradient around the base color, a 1px dark rim at the
 // bottom, slightly darker to the right. GPUI divs take only solid colors, so the
@@ -39,7 +39,7 @@ const gloss = (base, size, r) => {
 };
 
 import { v_flex, h_flex } from "gpui-base";
-import { spaces, machines, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout } from "herdr";
+import { spaces, machines, panes, agents, terminals, focused, setAgentOrder, nextCommand, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout } from "herdr";
 // Display only: the first letter upper-cased, the stored name unchanged.
 const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
@@ -112,6 +112,94 @@ export function tone(t, status) {
   return t[status] ?? t.unknown;
 }
 
+// ---- Agents under their space (from agents-cards) ----
+
+// claude-chat's Chat pane shows a Claude Code terminal it took out of its pane (terminal.park), so the
+// terminal has no tab and isn't in agents(). claude-chat labels it with its Chat pane; list it as that pane.
+const CHAT_PANE = "claude-chat.pane";
+function chatAgents(all, ps) {
+  const chats = new Map(ps.filter((p) => p.mod === "claude-chat").map((p) => [p.pane, p]));
+  return all.filter((t) => t.state === "live" && chats.has(t.labels?.[CHAT_PANE]) && !ps.some((p) => p.terminal === t.address)).map((t) => {
+    const p = chats.get(t.labels[CHAT_PANE]);
+    const sp = spaces().find((s) => s.tabs.some((x) => x.id === p.tab));
+    return { address: t.address, pane: p.pane, space: sp?.id, tab: p.tab, status: t.status, program: t.program, title: t.title, focused: p.focused, chat: true };
+  });
+}
+// An agent that has quit back to its shell keeps its last report in core (e.g. mole stuck at working): drop it.
+const SHELLS = /^-?(zsh|bash|fish|sh|dash|ksh|tcsh|nu|pwsh)$/;
+// A sub-agent without a pane isn't in agents(): its raw word, error counting as blocked. Never done: its parent's done is the news.
+const kidStatus = (k, listed) => {
+  const s = listed.get(k.address) ?? k.status;
+  return s === "error" ? "blocked" : s === "done" ? "idle" : s;
+};
+const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}]+/u, "").trim();
+// A tab someone named, else the agent's own title when it says more than the program's name, else the program.
+function agentName(a, tab) {
+  const prog = a.program?.name;
+  if (tab?.named && !/^\d+$/.test(tab.name)) return tab.name;
+  const live = clean(a.title);
+  const telling = live && live !== prog && !/^[~/]|^[A-Za-z]:\\/.test(live) && !live.includes("@") && live.toLowerCase() !== a.program?.key;
+  return telling ? live : prog || live || a.address;
+}
+
+// The "Needs You" badge: a tone deeper than Codee3's measured #df5f4d. gloss() can't round a wide badge (its corner
+// layers are shorter than 2r when size < 3r), so one full-height layer draws the outline and 1px rows paint the gradient.
+const NEEDS = "#cf4630";
+const pill = (base, size, r) => {
+  const c = (y) => {
+    const f = y / (size - 1);
+    return f < 0.5 ? mix(base, "white", 0.16 * (1 - 2 * f)) : mix(base, "black", 0.13 * (2 * f - 1));
+  };
+  const inset = (y) => {
+    const d = r - Math.min(y + 0.5, size - y - 0.5);
+    return d > 0 ? Math.ceil(r - Math.sqrt(r * r - d * d)) : 0;
+  };
+  const full = () => div().absolute().top(0).bottom(0).left(0).right(0).rounded(r);
+  return [
+    full().bg(c(size / 2)),
+    ...Array.from({ length: size }, (_, y) => div().absolute().top(y).h(1).left(inset(y)).right(inset(y)).bg(c(y))),
+    full().border_t(1).border_color(mix(base, "white", 0.45)),
+    full().border_b(1).border_color(mix(base, "black", 0.35) + "b0"),
+  ];
+};
+
+// The age in a 5-row dot font, drawn cell by cell: no pixel font ships with macOS. Rows top to bottom.
+const GLYPHS = {
+  0: ["111", "101", "101", "101", "111"], 1: ["010", "110", "010", "010", "111"], 2: ["111", "001", "111", "100", "111"],
+  3: ["111", "001", "111", "001", "111"], 4: ["101", "101", "111", "001", "001"], 5: ["111", "100", "111", "001", "111"],
+  6: ["111", "100", "111", "101", "111"], 7: ["111", "001", "001", "001", "001"], 8: ["111", "101", "111", "101", "111"],
+  9: ["111", "101", "111", "001", "111"], m: ["00000", "00000", "11110", "10101", "10101"],
+  h: ["100", "100", "111", "101", "101"], d: ["001", "001", "111", "101", "111"],
+};
+// DOT: the grid pitch; PIX: each dot, smaller than the pitch so the digits read light, like an LED panel.
+const DOT = 2, PIX = 1;
+function dots(text, color) {
+  return h_flex().flex_none().gap(DOT).children([...text].map((ch) => {
+    const g = GLYPHS[ch] ?? [];
+    return div().relative().w(DOT * (g[0]?.length ?? 3)).h(DOT * 5).flex_none()
+      .children(g.flatMap((row, y) => [...row].flatMap((on, x) => on === "1"
+        ? [div().absolute().left(x * DOT).top(y * DOT).size(PIX).bg(color)] : [])));
+  }));
+}
+function duration(ms) {
+  const m = Math.floor(ms / 60000);
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  return h < 24 ? `${h}h` : `${Math.floor(h / 24)}d`;
+}
+// The agent's icon from the app's program table: a one-color glyph or a picture.
+function agentIcon(p, size, color) {
+  if (!p?.icon) return null;
+  return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
+}
+// Working spins; blocked is the "Needs You" badge; idle is a ring; done is a dot.
+function agentStatus(t, status) {
+  if (status === "working") return svg("mods/workspace-chrome/spinner.svg").size(12).mx(1).flex_none().text_color(t.working).spin(900);
+  if (status === "blocked") return h_flex().flex_none().relative().h(16).px(6).rounded(7).items_center().children(pill(NEEDS, 16, 7)).child(div().text_size(10).font_semibold().text_color("#ffffff").child("Needs You"));
+  if (status === "idle") return div().size(7).mx(3).flex_none().rounded(4).border(1.5).border_color(t.idle ?? t.dim);
+  return div().size(7).mx(3).flex_none().rounded(4).bg(status === "done" ? (t.done ?? t.dim) : t.dim + "00");
+}
+
 export default class Spaces extends View {
   init(_props, cx) {
     this.git = {}; // where() -> { name, branch, ahead, behind, repo, linked }, null: not a repo
@@ -137,6 +225,158 @@ export default class Spaces extends View {
     // `git status` walks the whole tree, on another machine a process there:
     // only when its answer could have changed (see `due`).
     cx.timer.every(250, (cx) => this.checkNew(cx));
+    // Agents: each one's last state and when it changed (ms), kept across restarts; ages tick every 30 s.
+    this.changed = JSON.parse(localStorage.getItem("agents.changed") ?? "{}");
+    cx.timer.every(30000, (cx) => cx.notify());
+    // Closing a Chat pane (its ×, or its tab) ends the Claude Code behind it. claude-chat's own close() can't
+    // tell a closed pane from Herdr quitting, so this watches: a Chat pane seen this session, now gone, while
+    // its terminal still has no pane. Screen gives the terminal a pane before closing the Chat pane.
+    // A Chat pane can drop out of panes() for a moment while it's still open, so only gone 3 checks in a row counts.
+    this.seenChats = new Map();  // pane → checks in a row it's been missing
+    cx.timer.every(1000, () => this.reapChats());
+    // keys.json's "spaces-cards.next|prev". Herdr's agent.next/prev skip Chat panes (their terminal is parked,
+    // so it's not in agents()), so this walks the agents as shown and focuses each one's pane like a click does.
+    // "spaces-cards.left|right" is pane.go that wraps to the far side at the edge (ctrl-h/l).
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const c = String(await nextCommand());
+        if (c === "left" || c === "right") await this.goWrap(cx, c); else this.step(c);
+      }
+    });
+  }
+
+  // Herdr's pane.go has no wrap and panes() has no geometry, so at the edge this walks back the other way to the end.
+  // A focusable mod holding the keyboard (browser-preview, docked at the far right) leaves focused().pane on the pane
+  // it came from, so a step onto it shows only in shared("mod.keyboard"). It lets go of that on its next sync (up to
+  // 400 ms), too late to see a step off it: from it, left is one step, and right wraps from its neighbour to the far left.
+  async goWrap(cx, dir) {
+    if (!focused()?.pane) return;
+    const at = () => `${focused()?.pane}|${shared("mod.keyboard") ?? ""}`;
+    // The mod claims the keyboard after its "focus" command comes round, so a no-move is only trusted after 90 ms.
+    const go = async (d) => {
+      const p = at(); run("pane.go", { direction: d });
+      for (let i = 0; i < 3; i++) { await cx.sleep(30); if (at() !== p) return true; }
+      return false;
+    };
+    if (shared("mod.keyboard")) {
+      run("pane.go", { direction: "left" });
+      if (dir === "left") return;
+      await cx.sleep(30);
+      for (let i = 0; i < 20 && await go("left"); i++);
+      return;
+    }
+    if (await go(dir)) return;
+    for (let i = 0; i < 20 && await go(dir === "left" ? "right" : "left"); i++);
+  }
+
+  step(c) {
+    const d = { next: 1, prev: -1 }[c], list = this.agentOrder ?? [];
+    if (!d || !list.length) return;
+    const f = focused();
+    const i = list.findIndex((a) => f?.pane ? a.pane === f.pane : a.address === (f?.agent ?? f?.terminal));
+    const a = list[i < 0 ? (d > 0 ? 0 : list.length - 1) : (i + d + list.length) % list.length];
+    run("pane.focus", { pane: a.pane });
+  }
+
+  reapChats() {
+    const ps = panes();
+    if (!ps.length) return;
+    for (const t of terminals()) {
+      const pane = t.labels?.[CHAT_PANE];
+      if (!pane || t.state !== "live" || ps.some((p) => p.terminal === t.address)) continue;
+      if (ps.some((p) => p.pane === pane && p.mod === "claude-chat")) { this.seenChats.set(pane, 0); continue; }
+      if (!this.seenChats.has(pane)) continue;
+      const misses = this.seenChats.get(pane) + 1;
+      if (misses < 3) { this.seenChats.set(pane, misses); continue; }
+      this.seenChats.delete(pane);
+      run("terminal.kill", { terminal: t.address });
+    }
+  }
+
+  // Every space's agents, in pane order: space id -> agents. Stamps state changes (done and idle count as one:
+  // looking at a finished agent turns done into idle, and looking isn't the agent doing anything).
+  agentsBySpace(all, ps) {
+    const fg = new Map(all.map((t) => [t.address, t.foreground?.name]));
+    const list = [...agents().filter((a) => !SHELLS.test(fg.get(a.address) ?? "")), ...chatAgents(all, ps)];
+    this.listed = new Map(list.map((a) => [a.address, a.status]));
+    const now = Date.now();
+    let dirty = false;
+    for (const a of list) {
+      const s = a.status === "done" ? "idle" : a.status;
+      if (this.changed[a.address]?.s === s) continue;
+      this.changed[a.address] = { s, at: now };
+      dirty = true;
+    }
+    if (dirty) {
+      // Gone and old: the list alone is empty right after a start.
+      for (const [k, c] of Object.entries(this.changed)) if (!this.listed.has(k) && now - c.at > 30 * 86400000) delete this.changed[k];
+      localStorage.setItem("agents.changed", JSON.stringify(this.changed));
+    }
+    const by = new Map();
+    for (const a of list) by.set(a.space, [...(by.get(a.space) ?? []), a]);
+    return by;
+  }
+
+  // Live sub-agents of `addr`, depth first, each with the tree lines in front of it.
+  tree(all, addr, lead = []) {
+    const kids = all.filter((k) => k.parent === addr && k.state === "live");
+    return kids.flatMap((k, i) => {
+      const last = i === kids.length - 1;
+      return [{ t: k, lines: [...lead, last ? "└" : "├"] }, ...this.tree(all, k.address, [...lead, last ? "" : "│"])];
+    });
+  }
+
+  // One agent under its space: icon, name, age (dots), state. Its icon sits under the space tile's center.
+  agentRow(a, tab, t) {
+    const when = this.changed[a.address]?.at;
+    const idle = a.status === "idle" && !a.focused;
+    return h_flex()
+      .id(`ag-${a.address}`)
+      .pl(15)
+      .pr(8)
+      .h(24)
+      .flex_none()
+      .rounded(7)
+      .items_center()
+      .gap(7)
+      .when(a.focused, (el) => el.bg(t.raised ?? t.hover))
+      .cursor_pointer()
+      .hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => { cx.stop_propagation(); run("pane.focus", { pane: a.pane }); })
+      .child(div().size(14).flex_none().flex().items_center().justify_center().child(agentIcon(a.program, 14, t.foreground) ?? div().size(6).rounded(3).bg(t.dim)))
+      .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(idle ? t.muted : t.foreground).child(cap(agentName(a, tab))))
+      .when(Boolean(when), (el) => el.child(dots(duration(Date.now() - when), t.muted)))
+      .child(h_flex().flex_none().items_center().child(agentStatus(t, a.status)));
+  }
+
+  subRow(k, lines, t) {
+    const pic = agentIcon(k.program, 12, t.foreground);
+    return h_flex()
+      .id(`sub-${k.address}`)
+      .pl(22)
+      .pr(8)
+      .h(22)
+      .flex_none()
+      .rounded(7)
+      .items_center()
+      .text_size(12)
+      .hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => { cx.stop_propagation(); run("terminal.peek", { terminal: k.address }); })
+      .children(lines.map((l) => div().self_start().mt(-4).w(9).h(15).mr(4).flex_none()
+        .when(Boolean(l), (el) => el.border_l(1.5).border_color(t.input))
+        .when(l === "└" || l === "├", (el) => el.border_b(1.5).rounded_bl(6))))
+      .when(Boolean(pic), (el) => el.child(div().mr(6).child(pic)))
+      .child(div().flex_1().truncate().text_color(t.muted).child(k.name || k.template || k.program?.name || k.address))
+      .child(agentStatus(t, kidStatus(k, this.listed)));
+  }
+
+  // A space's agents and their sub-agents, as rows.
+  agentRows(id, t) {
+    const tabs = new Map(spaces().flatMap((s) => s.tabs).map((x) => [x.id, x]));
+    return (this.bySpace.get(id) ?? []).flatMap((a) => [
+      this.agentRow(a, tabs.get(a.tab), t),
+      ...this.tree(this.all, a.address).map((s) => this.subRow(s.t, s.lines, t)),
+    ]);
   }
 
   checkNew(cx) {
@@ -372,7 +612,10 @@ export default class Spaces extends View {
   // The rows, under a header per machine once one isn't this computer.
   grouped(t, collapsed) {
     const rows = this.ordered();
-    const draw = (r) => (collapsed ? this.compact(r, t) : this.row(r, t));
+    // Herdr's agent order (its own agent.next/prev, the status bar) follows the list as shown: spaces in order.
+    this.agentOrder = rows.flatMap((r) => this.bySpace.get(r.w.id) ?? []);
+    setAgentOrder(this.agentOrder.map((a) => a.address));
+    const draw = (r) => (collapsed ? this.compact(r, t) : v_flex().flex_none().child(this.row(r, t)).children(this.agentRows(r.w.id, t)));
     const remote = [...new Set([...rows.map(r => r.w.machine).filter(Boolean), ...this.machines.map(m => m.name), ...Object.keys(this.reconnecting)])].sort();
     const loading = m => {
       const layout = machines().find(k => k.name === m)?.layout;
@@ -507,7 +750,7 @@ export default class Spaces extends View {
           .when(!tree, el => {
             const tile = launcherTile(g, at, w.folder);
             const bg = tile.color ?? fill;
-            // Publish each space's tile color so agents-cards and pane-cards paint theirs the same.
+            // Publish each space's tile color so pane-cards paints its tiles the same.
             const shown = shared("space.tileBg") ?? {};
             if (shown[w.id] !== bg) setShared("space.tileBg", { ...shown, [w.id]: bg });
             return el.child(h_flex().size(28).flex_none().rounded(8).relative().children(gloss(bg, 28, 8)).items_center().justify_center()
@@ -541,6 +784,9 @@ export default class Spaces extends View {
   render() {
     const t = theme();
     const collapsed = narrow();
+    this.all = terminals();
+    this.bySpace = this.agentsBySpace(this.all, panes());
+
     const palette = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
     const sp = spaces();
     const ids = new Set(sp.map(p => p.id));

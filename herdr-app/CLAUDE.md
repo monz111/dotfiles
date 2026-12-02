@@ -11,7 +11,7 @@ herdrが起動のたびに書き直す`~/.config/herdr-app/AGENTS.md`と`*.d.ts`
 
 ## 変更の反映と確認
 
-- シンボリックリンクの先のレイアウトのファイルを編集しても、herdrは読み直さない。`herdr-app do layout.switch --name main`で一度ほかのレイアウトに切り替えてから、元のレイアウトに戻す。
+- シンボリックリンクの先のレイアウトのファイルを編集しても、herdrは読み直さない。`herdr-app do layout.switch --name main`で一度ほかのレイアウトに切り替えてから、元のレイアウトに戻す。元のレイアウトの名前は、切り替える前に`herdr-app status`の`layout`で確かめる（透過・ブラー付きの`codee3-chat-blur`を使っていたのに`codee3-chat`へ戻し、透過が消えたことがある）。
 - herdrの起動後に張ったmodのシンボリックリンクは、リンクの先のファイルを編集しても、動いているmodが新しいコードに替わらないことがある（`~/Projects/mine/claude-chat`で確認。起動前からあるリンクとの違いが原因と推測しているが、未確認）。`herdr-app check`が通り、`herdr-app status`にエラーがなくても、古いコードのまま動き続ける。レイアウトを一度切り替えて戻すと、新しいコードで始め直す。新しいコードで動いているか怪しいときは、一時的にファイルへ値を書くコードを入れて確かめる。
 - シンボリックリンクにしたmodのフォルダの中の画像（`svg("mods/<name>/x.svg")`）は表示されないことがある（`claude-chat`で確認）。アイコンは、herdrのhomeの実フォルダ（例：`~/.config/herdr-app/claude-chat-icons/`）に写して、そのパスで指す。`wtr-desk`も同じやり方。
   - `mods/`の外の画像は、同じ名前のファイルを上書きしても、herdrは一度読んだものを表示し続ける（`spaces-cards`で確認）。中身を変えたらファイル名も変える。
@@ -37,8 +37,9 @@ herdrが起動のたびに書き直す`~/.config/herdr-app/AGENTS.md`と`*.d.ts`
 
 ## 立体感のあるアイコン（Codee3風）の作り方
 
-実装は`mods/spaces-cards`、`mods/agents-cards`、`mods/pane-cards`、`mods/repo-launcher`（`ui.js`）の`gloss()`。
-4つのmodに同じ関数を複製して持たせている。直すときは4つとも直す。ただし`pane-cards`だけは、ペインの見出しのアイコンの下が汚れて見えたため、影を描かない。横長の「Needs You」の印は、`gloss()`では高さが角丸の3倍に満たず上の角が小さくなるため、`agents-cards`と`pane-cards`の`pill()`で描く。
+実装は`mods/spaces-cards`、`mods/pane-cards`、`mods/repo-launcher`（`ui.js`）の`gloss()`。
+3つのmodに同じ関数を複製して持たせている。直すときは3つとも直す。ただし`pane-cards`だけは、ペインの見出しのアイコンの下が汚れて見えたため、影を描かない。横長の「Needs You」の印は、`gloss()`では高さが角丸の3倍に満たず上の角が小さくなるため、`spaces-cards`と`pane-cards`の`pill()`で描く。
+`agents-cards`は、エージェントの一覧を`spaces-cards`の各スペースの下に移したため、どのレイアウトからも使っていない。
 
 Codee3（https://www.codee3.dev）のアイコンを画素単位で測ると、次の作りになっていた（30pxの緑のアイコンの場合）。
 
