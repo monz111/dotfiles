@@ -36,6 +36,8 @@
     "cmd-shift-z": "pane.zoom",
     "cmd-shift-right": "pane-size.right",
     "cmd-shift-left": "pane-size.left",
+    "cmd-shift-up": "pane-size.up",
+    "cmd-shift-down": "pane-size.down",
     "cmd-ctrl-0": "pane-size.reset",
     "ctrl-h": "spaces-cards.left",
     "ctrl-j": "pane.go:down",
