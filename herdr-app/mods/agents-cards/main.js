@@ -175,9 +175,26 @@ export default class Agents extends View {
   }
 
   // Herdr's pane.go has no wrap and panes() has no geometry, so at the edge this walks back the other way to the end.
+  // A focusable mod holding the keyboard (browser-preview, docked at the far right) leaves focused().pane on the pane
+  // it came from, so a step onto it shows only in shared("mod.keyboard"). It lets go of that on its next sync (up to
+  // 400 ms), too late to see a step off it: from it, left is one step, and right wraps from its neighbour to the far left.
   async goWrap(cx, dir) {
-    const at = () => focused()?.pane, go = async (d) => { const p = at(); run("pane.go", { direction: d }); await cx.sleep(30); return at() !== p; };
-    if (!at() || await go(dir)) return;
+    if (!focused()?.pane) return;
+    const at = () => `${focused()?.pane}|${shared("mod.keyboard") ?? ""}`;
+    // The mod claims the keyboard after its "focus" command comes round, so a no-move is only trusted after 90 ms.
+    const go = async (d) => {
+      const p = at(); run("pane.go", { direction: d });
+      for (let i = 0; i < 3; i++) { await cx.sleep(30); if (at() !== p) return true; }
+      return false;
+    };
+    if (shared("mod.keyboard")) {
+      run("pane.go", { direction: "left" });
+      if (dir === "left") return;
+      await cx.sleep(30);
+      for (let i = 0; i < 20 && await go("left"); i++);
+      return;
+    }
+    if (await go(dir)) return;
     for (let i = 0; i < 20 && await go(dir === "left" ? "right" : "left"); i++);
   }
 
