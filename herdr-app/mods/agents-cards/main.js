@@ -1,15 +1,9 @@
-// Clone of the shipped agents mod (Herdr 0.1.x) with Codee3-style card rows.
+// Clone of the shipped agents mod (Herdr 0.1.x) with compact one-line rows.
 // Agents in grouped or priority views; parents take their most urgent sub-agent's place.
 // A viewed done agent stays in Done until left.
 
 import { View, div, image, svg } from "gpui-kit";
-// Codee3-style glossy tile, measured from its screenshots: a 1px light rim on top, a
-// smooth light-to-dark vertical gradient around the base color, a 1px dark rim at the
-// bottom, slightly darker to the right. GPUI divs take only solid colors, so the
-// gradient is painted 1px row by row. A layer's corner radius shrinks with its height,
-// so the corner rows use tall rounded layers (bottom rows: anchored to the top, darkest
-// first; top rows: anchored to the top row, ending where the middle starts), and the
-// straight middle rows are plain strips laid over them.
+// Blend a color toward white or black by k (0..1).
 function mix(hex, to, k) {
   const m = /^#([0-9a-f]{6})/i.exec(hex || "");
   if (!m) return hex;
@@ -18,27 +12,7 @@ function mix(hex, to, k) {
 }
 // The "Needs You" badge color: a tone deeper than Codee3's measured #df5f4d, by request.
 const NEEDS = "#cf4630";
-const gloss = (base, size, r) => {
-  const c = (y) => {
-    const f = y / (size - 1);
-    return f < 0.5 ? mix(base, "white", 0.16 * (1 - 2 * f)) : mix(base, "black", 0.13 * (2 * f - 1));
-  };
-  const at = () => div().absolute().left(0).right(0);
-  // Codee3's drop shadow: about 4px of soft darkening under the tile; the color layers cover the rest.
-  const rows = [1, 2, 3, 4].map((d) => div().absolute().top(d).bottom(-d).left(d / 2).right(d / 2).rounded(r).bg("#00000009"));
-  for (let y = size - 1; y >= size - r; y--) rows.push(at().top(0).h(y + 1).rounded(r).bg(c(y)));
-  for (let y = 0; y < r; y++) rows.push(at().top(y).bottom(r).rounded(r).bg(c(y)));
-  for (let y = r; y < size - r; y++) rows.push(at().top(y).h(1).bg(c(y)));
-  const full = () => div().absolute().top(0).bottom(0).right(0).rounded(r);
-  return [
-    ...rows,
-    ...Array.from({ length: 4 }, (_, k) => full().left(Math.round(size * (0.3 + 0.17 * k))).bg("#00000007")),
-    full().left(0).border_t(1).border_color(mix(base, "white", 0.45)),
-    full().left(0).border_b(1).border_color(mix(base, "black", 0.35) + "b0"),
-  ];
-};
-
-// A wide glossy badge ("Needs You"). gloss() can't round it: its corner layers are shorter
+// A wide glossy badge ("Needs You"). A plain rounded layer can't carry the gradient: its corner layers are shorter
 // than 2r when size < 3r, and a layer's radius shrinks to half its height. Here one full-height
 // layer draws the rounded outline, and 1px rows inset to the curve paint the gradient over it.
 const pill = (base, size, r) => {
@@ -117,6 +91,7 @@ function chatAgents(all, ps) {
       status: t.status, app: "claude-code", program: t.program, title: t.title, seq: 0, pinned: Boolean(t.labels?.["herdr.pinned"]), focused: p.focused, chat: true };
   });
 }
+const SHELLS = /^-?(zsh|bash|fish|sh|dash|ksh|tcsh|nu|pwsh)$/;
 const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
 // A sub-agent without a pane isn't in agents(): its raw word, error counting as
 // blocked. It's never done: it reports to its parent, and the parent's done is the news.
@@ -133,9 +108,27 @@ const sortOf = () => SORTS.find((s) => s.id === shared("agents.sort")) ?? SORTS[
 const SECTION = { 4: "Needs you", 3: "Done", 2: "Working", 1: "Idle" };
 const SECTION_STATUS = { 4: "blocked", 3: "done", 2: "working" };
 
+// The age in a 5-row dot font, drawn cell by cell: no pixel font ships with macOS. Rows top to bottom.
+const GLYPHS = {
+  0: ["111", "101", "101", "101", "111"], 1: ["010", "110", "010", "010", "111"], 2: ["111", "001", "111", "100", "111"],
+  3: ["111", "001", "111", "001", "111"], 4: ["101", "101", "111", "001", "001"], 5: ["111", "100", "111", "001", "111"],
+  6: ["111", "100", "111", "101", "111"], 7: ["111", "001", "001", "001", "001"], 8: ["111", "101", "111", "101", "111"],
+  9: ["111", "101", "111", "001", "111"], m: ["00000", "00000", "11110", "10101", "10101"],
+  h: ["100", "100", "111", "101", "101"], d: ["001", "001", "111", "101", "111"],
+};
+// DOT: the grid pitch; PIX: each dot, smaller than the pitch so the digits read light, like an LED panel.
+const DOT = 2, PIX = 1;
+function dots(text, color) {
+  return h_flex().flex_none().gap(DOT).children([...text].map((ch) => {
+    const g = GLYPHS[ch] ?? [];
+    return div().relative().w(DOT * (g[0]?.length ?? 3)).h(DOT * 5).flex_none()
+      .children(g.flatMap((row, y) => [...row].flatMap((on, x) => on === "1"
+        ? [div().absolute().left(x * DOT).top(y * DOT).size(PIX).bg(color)] : [])));
+  }));
+}
+
 function duration(ms) {
   const m = Math.floor(ms / 60000);
-  if (m < 1) return "<1m";
   if (m < 60) return `${m}m`;
   const h = Math.floor(m / 60);
   return h < 24 ? `${h}h` : `${Math.floor(h / 24)}d`;
@@ -326,7 +319,7 @@ export default class Agents extends View {
     const on = k.address === shown;
     return h_flex()
       .id(`sub-${k.address}`)
-      .pl(39)
+      .pl(16)
       .pr(8)
       .rounded(8)
       .h(26)
@@ -364,7 +357,10 @@ export default class Agents extends View {
     const all = terminals();
     // Chat agents go in with their space (grouped view expects a space's agents next to each other).
     const order = spaces().map((s) => s.id);
-    let list = [...agents(), ...chatAgents(all, panes())].sort((x, y) => order.indexOf(x.space) - order.indexOf(y.space));
+    // An agent that has quit back to its shell keeps its last report in core (e.g. mole stuck at working): drop it.
+    const fg = new Map(all.map((t) => [t.address, t.foreground?.name]));
+    const atShell = (a) => SHELLS.test(fg.get(a.address) ?? "");
+    let list = [...agents().filter((a) => !atShell(a)), ...chatAgents(all, panes())].sort((x, y) => order.indexOf(x.space) - order.indexOf(y.space));
     this.listed = new Map(list.map((a) => [a.address, a.status]));
     this.migratePins(all);
     const shown = focused()?.agent;
@@ -473,20 +469,17 @@ export default class Agents extends View {
       // Without a space header above (priority, pinned) the row names its space.
       const full = byPriority || isPinned;
       const name = full ? a.space_name || label(a) : more ?? (/^\d+$/.test(label(a)) ? a.program?.name || label(a) : label(a));
-      // Codee3-style card: a colored tile with the status as a corner badge, and two lines.
+      // One compact line: icon, name (with its detail dim after it when the space is named), age, status.
       const tint = shared("space.tileBg")?.[a.space] ?? TILES[[...(a.space_name || name || "")].reduce((h, c) => h + c.codePointAt(0), 0) % TILES.length];
-      const sub = [when ? duration(now - when) : null, full ? more : a.space_name].filter(Boolean).join(" · ");
       return h_flex()
         .id(`ag-${a.address}`)
         .px(8)
-        .h(46)
-        .mb(2)
+        .h(28)
+        .mb(1)
         .flex_none()
-        .rounded(10)
+        .rounded(7)
         .items_center()
-        .gap(10)
-        .border(1)
-        .border_color(a.focused ? t.input : "#00000000")
+        .gap(8)
         .when(a.focused, (el) => el.bg(t.selected))
         .cursor_pointer()
         .hover((s) => s.bg(t.hover))
@@ -496,29 +489,22 @@ export default class Agents extends View {
           cx.notify();
         })
         .on_click(() => run("pane.focus", { pane: a.pane }))
-        .child(div().id(`agent-fold-${a.address}`).relative().flex_none()
+        .child(div().id(`agent-fold-${a.address}`).size(16).flex_none().flex().items_center().justify_center()
           .when(subs.length > 0, el => el.on_click((_e, cx) => {
             cx.stop_propagation();
             this.folded.has(a.address) ? this.folded.delete(a.address) : this.folded.add(a.address);
             cx.notify();
           }))
-          .child(div().size(30).rounded(9).relative().children(gloss(tint, 30, 9)).flex().items_center().justify_center()
-            .text_size(12).font_bold().text_color("#ffffff")
-            .child(pic ? icon(a.program, 16, "#ffffff") : [...(name || "?")].slice(0, 2).join("")))
-          // The status badge: a mark on a disc in the row's own color (measured on screen). Literal
-          // colors: theme colors turn see-through with window_opacity, letting the tile show through.
-          // Working spins; idle is a ring; done, blocked and the rest are dots in their color.
-          .child(h_flex().absolute().right(-4).bottom(-4).size(15).rounded(8).bg(a.focused ? "#26335a" : "#0e1321").items_center().justify_center()
-            .child(a.status === "working" ? svg("mods/workspace-chrome/spinner.svg").size(11).text_color(t.working).spin(900)
-              : a.status === "idle" ? div().size(9).rounded(5).border(1.5).border_color(t.idle ?? t.dim)
-              : div().size(9).rounded(5).bg(t[a.status] ?? t.dim))))
-        .child(v_flex().flex_1().min_w(0).gap(1)
-          .child(div().truncate().text_size(14).line_height("17px").font_semibold().text_color(idle ? t.muted : t.foreground).child(cap(name)))
-          .child(div().truncate().text_size(12).line_height("15px").text_color("#8892a9").child(sub)))
+          .child(pic ?? div().size(16).rounded(4).bg(tint).flex().items_center().justify_center()
+            .text_size(9.5).font_bold().text_color("#e8ecf4").child([...(name || "?")][0].toUpperCase())))
+        .child(h_flex().flex_1().min_w(0).gap(6).items_center()
+          .child(div().flex_shrink_0().max_w_full().truncate().text_size(13).font_medium().text_color(idle ? t.muted : t.foreground).child(cap(name)))
+          .when(full && Boolean(more), el => el.child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(more))))
         .when(Boolean(machine), el => el.child(div().text_size(10).text_color(t.dim).child(machine)))
         .when(subs.length > 0, el => el.child(fold(a, subs)))
         .when(this.hovered === a.address, el => el.child(pin))
-        .when(a.status === "blocked", el => el.child(this.status(t, a)));
+        .when(Boolean(when) && this.hovered !== a.address, el => el.child(dots(duration(now - when), t.muted)))
+        .child(h_flex().flex_none().items_center().child(this.status(t, a, byPriority)));
     };
 
     // Groups in list order: spaces (grouped) or priority sections. Agents of a
@@ -538,8 +524,8 @@ export default class Agents extends View {
       return h_flex()
         .id(g.id)
         .px(8)
-        .pt(8)
-        .h(30)
+        .pt(4)
+        .h(22)
         .flex_none()
         .gap(6)
         .items_center()
@@ -572,9 +558,9 @@ export default class Agents extends View {
         el.child(
           h_flex()
             .px(16)
-            .h(41)
-            .pt(14)
-            .pb(5)
+            .h(30)
+            .pt(8)
+            .pb(2)
             .flex_none()
             .items_center()
             .justify_between()
