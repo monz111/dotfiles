@@ -96,23 +96,66 @@ function folder(cwd) {
 export default class Pane extends View {
   init() { this.hovered = false; this.git = {}; }
 
-  // Claude Code（Screen・Chat）のペインには p.branch が来ないので、フォルダのブランチを git で調べる。
-  // shortcut: 10秒ごとに調べ直す。ブランチを切り替えてから最大10秒は古い名前のまま
-  branch(p, machine, cx) {
-    if (p.branch) return p.branch;
+  // ペインのフォルダのgitの様子（ブランチ・先行/遅れ・変更ファイル数）。spaces-cards の check() と同じ読み方。
+  // Claude Code（Screen・Chat）のペインには p.branch が来ないので、ブランチ名もここで取る。
+  // shortcut: 10秒ごとに調べ直す。変更してから最大10秒は古い数のまま。すぐ出したくなったら spaces-cards のように watchFolder で見張る
+  gitInfo(p, machine, cx) {
     if (!p.cwd) return null;
     const key = `${machine ?? ""}:${p.cwd}`, c = this.git[key];
     if (!c || (!c.busy && Date.now() - c.at > 10000)) {
-      this.git[key] = { name: c?.name ?? null, at: Date.now(), busy: true };
+      this.git[key] = { info: c?.info ?? null, at: Date.now(), busy: true };
       cx.spawn(async (cx) => {
-        const r = await exec("git", ["-C", p.cwd, "branch", "--show-current"], { on: machine, timeout: 5000 }).catch(() => null);
-        const name = r?.code === 0 ? r.stdout.trim() || null : null;
-        const changed = this.git[key]?.name !== name;
-        this.git[key] = { name, at: Date.now(), busy: false };
+        const r = await exec("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v2", "--branch"], { cwd: p.cwd, on: machine, timeout: 5000 }).catch(() => null);
+        let info = null;
+        if (r?.code === 0) {
+          info = { branch: null, ahead: 0, behind: 0, added: 0, modified: 0, deleted: 0, untracked: 0 };
+          for (const line of r.stdout.split("\n")) {
+            if (/^[12u] /.test(line)) {
+              const xy = line.slice(2, 4);
+              if (xy.includes("D")) info.deleted++;
+              else if (xy[0] === "A") info.added++;
+              else info.modified++;
+            } else if (line.startsWith("? ")) info.untracked++;
+            else if (line.startsWith("# branch.head ")) info.branch = line.slice(14);
+            else if (line.startsWith("# branch.ab ")) {
+              const [a, b] = line.slice(12).split(" ");
+              info.ahead = Math.abs(parseInt(a, 10)) || 0;
+              info.behind = Math.abs(parseInt(b, 10)) || 0;
+            }
+          }
+        }
+        const changed = JSON.stringify(this.git[key]?.info) !== JSON.stringify(info);
+        this.git[key] = { info, at: Date.now(), busy: false };
         if (changed) cx.notify();
       });
     }
-    return this.git[key].name;
+    return this.git[key].info;
+  }
+
+  // 右端のgitの欄：ブランチ名（紫）、↑↓、変更ファイル数（spaces-cards と同じアイコンと色）。
+  // 負の余白は付けない（付けると欄の幅が狭く計算され、右へはみ出す）
+  // アイコンは spaces-cards の比率（文字11.5pxに枝11px・変更12px）で、文字13pxに合わせて枝13px・変更14px
+  // 文字の影：GPUIに文字の影が無いので、同じものを影の色で1px右下にずらして下に重ねる（shadow: 影の色）
+  gitTail(g, t, shadow = null) {
+    const c = (color) => shadow ?? color;
+    const count = (n, sign, color) => (el) => el.when(n > 0, (el) => el.child(div().flex_none().text_color(c(color)).child(`${sign}${n}`)));
+    const files = (n, icon, color) => (el) => el.when(n > 0, (el) => el.child(h_flex().flex_none().gap(2).items_center().text_color(c(color))
+      .child(svg(`spaces-cards-icons/sign-${icon}.svg`).size(14).flex_none()).child(String(n))));
+    return h_flex().min_w(0).gap(5).items_center().text_size(13)
+      .child(h_flex().min_w(0).gap(4).items_center().text_color(c("#b48ef7"))
+        .child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none()).child(div().min_w(0).truncate().child(g.branch ?? "detached")))
+      .map(count(g.ahead, "\u2191", t.ansi2))
+      .map(count(g.behind, "\u2193", t.ansi1))
+      .map(files(g.modified, "modified", t.ansi3))
+      .map(files(g.added, "added", t.ansi2))
+      .map(files(g.deleted, "deleted", t.ansi1))
+      .map(files(g.untracked, "untracked", t.dim));
+  }
+
+  gitShadowed(g, t) {
+    return h_flex().relative().min_w(0)
+      .child(this.gitTail(g, t, "#000000b0").absolute().top(1).bottom(-1).left(1).right(-1))
+      .child(this.gitTail(g, t));
   }
 
   // ペインの幅を shared("pane.widths") に書く（pane-size mod が境界を動かすときに読む。ペインの幅を読むAPIがないため）。
@@ -193,7 +236,7 @@ export default class Pane extends View {
     // Codee3-style header: a colored tile with the program's icon, then name over folder.
     const space = spaces().find((s) => s.tabs.some((tab) => tab.id === p.tab));
     const paint = headerPaint(layout());
-    const branch = this.branch(p, space?.machine ?? null, cx);
+    const git = this.gitInfo(p, space?.machine ?? null, cx);
     const tile = p.program?.agent ? shared("space.tileBg")?.[space?.id] ?? tint(space?.name || name) : t.raised;
     return h_flex()
       .id(`pane-head-${pane}`)
@@ -213,12 +256,9 @@ export default class Pane extends View {
       .child(h_flex().size(24).flex_none().rounded(7).relative().children(gloss(tile, 24, 7)).items_center().justify_center()
         .child(icon(p.program, 14, "#ffffff") ?? div().text_size(11).font_bold().text_color("#ffffff").child([...name][0]?.toUpperCase() ?? "?")))
       .child(div().flex_1().min_w(0).flex().flex_col()
-        // タイトルの右にブランチ名（紫）。狭いときはブランチ名を先に「…」で縮める
-        .child(h_flex().min_w(0).gap(8).items_center()
-          .child(div().flex_shrink_0().max_w_full().truncate().text_size(15).line_height("18px").font_semibold().text_color(t.foreground).child(name))
-          .when(Boolean(branch), (e) => e.child(h_flex().min_w(0).gap(3).items_center().text_size(11).text_color("#b48ef7")
-            .child(svg("mods/workspace-chrome/branch.svg").size(11).flex_none()).child(div().min_w(0).truncate().child(branch)))))
+        .child(div().truncate().text_size(15).line_height("18px").font_semibold().text_color(t.foreground).child(name))
         .child(div().truncate().line_height("13px").text_size(10.5).text_color(t.dim).child(folder(p.cwd))))
+      .when(Boolean(git), (el) => el.child(this.gitShadowed(git, t)))
       .when(st === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
       .when(st === "blocked", el => el.child(h_flex().flex_none().relative().h(16).px(6).rounded(7).items_center().children(pill(NEEDS, 16, 7)).child(div().text_size(10).font_semibold().text_color("#ffffff").child("Needs You"))))
       .when(st === "done", el => el.child(div().size(7).flex_none().rounded(4).bg(t.done)))
