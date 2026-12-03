@@ -61,7 +61,11 @@ function place(s, ps) {
   const tabs = new Set((s.tabs ?? []).map((c) => c.id));
   return ps.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder;
 }
-const rowHeight = ({ tree }) => (tree ? 36 : 44);
+const rowHeight = ({ tree }) => (tree ? 30 : 32);
+// スペースの行のタイルの大きさ（Cmd+P と同じつやのある角丸の四角）
+const TILE = 24;
+// タイルの中心の x（行の px(8) ＋ タイルの幅の半分 − 線の太さの半分）。配下のタブをつなぐ縦線をここに引く
+const STEM = 8 + TILE / 2 - 0.75;
 const RAIL_CELL = 32;
 
 // The tile that repo-launcher (Cmd+P) keeps for a repository: { emoji, color }.
@@ -116,8 +120,12 @@ export function tone(t, status) {
 const picked = (c) => (/^#[0-9a-f]{6}/i.test(c ?? "") ? c.slice(0, 7) + "26" : c);
 // 選択中のタブ・AI の印：行の左端の細いアクセント色の線。背景で塗ると、スペースの塊の中に角丸の段差ができて凸凹に見えるため
 const mark = (t) => div().absolute().left(4).top(6).bottom(6).w(2).rounded(1).bg(t.accent);
-// 表示中のタブの印：行の左の小さなアクセント色の丸（行の高さ 24px の真ん中）
-const dot = (t) => div().absolute().left(4).top(9).size(6).rounded(3).bg(t.accent);
+// スペースからその配下のタブ・AI へ下りる縦線
+const stem = (t) => div().absolute().left(STEM).top(0).bottom(0).w(1.5).bg(t.dim);
+// タブの行の枝：縦線からタブの印へ横に出す（├─）。最後のタブは角の丸い └ で縦線を止める（行の高さ 24px の真ん中）
+const branch = (t, last) => last
+  ? [div().absolute().left(STEM).top(0).h(12.75).w(9).border_l(1.5).border_b(1.5).rounded_bl(5).border_color(t.dim)]
+  : [stem(t), div().absolute().left(STEM).top(11.25).h(1.5).w(9).bg(t.dim)];
 
 // ---- Agents under their space (from agents-cards) ----
 
@@ -336,7 +344,8 @@ export default class Spaces extends View {
   // One agent under its space: icon, name, age (dots), state. Its icon sits under the space tile's center.
   // line：タブの下に並べるときの枝（"├" か "└"）。タブの文字の下から AI のアイコンへ L 字の線を引き、どのタブの AI かを示す。
   // フォーカス中はその線をアクセント色にする（左端の線の代わり）
-  agentRow(a, tab, t, indent = 15, line = null) {
+  // through：このタブの後ろにも同じスペースのタブがあり、スペースからの縦線がこの行を通る
+  agentRow(a, tab, t, indent = 15, line = null, through = false) {
     const when = this.changed[a.address]?.at;
     return h_flex()
       .id(`ag-${a.address}`)
@@ -348,11 +357,12 @@ export default class Spaces extends View {
       .items_center()
       .gap(7)
       .relative()
+      .when(through, (el) => el.child(stem(t)))
       .when(Boolean(line), (el) => {
         const c = a.focused ? t.accent : t.input;
         return el
-          .when(line === "├", (el) => el.child(div().absolute().left(18).top(0).bottom(0).border_l(1.5).border_color(c)))
-          .child(div().absolute().left(18).top(-4).h(16).w(10).border_l(1.5).border_b(1.5).rounded_bl(5).border_color(c));
+          .when(line === "├", (el) => el.child(div().absolute().left(36.25).top(0).bottom(0).w(1.5).bg(c)))
+          .child(div().absolute().left(36.25).top(-4).h(16).w(10).border_l(1.5).border_b(1.5).rounded_bl(5).border_color(c));
       })
       .when(a.focused && !line, (el) => el.child(mark(t)))
       .cursor_pointer()
@@ -364,7 +374,7 @@ export default class Spaces extends View {
       .child(h_flex().flex_none().items_center().child(agentStatus(t, a.status)));
   }
 
-  subRow(k, lines, t, indent = 22) {
+  subRow(k, lines, t, indent = 22, through = false) {
     const pic = agentIcon(k.program, 12, t.foreground);
     return h_flex()
       .id(`sub-${k.address}`)
@@ -375,6 +385,8 @@ export default class Spaces extends View {
       .rounded(7)
       .items_center()
       .text_size(12)
+      .relative()
+      .when(through, (el) => el.child(stem(t)))
       .hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => { cx.stop_propagation(); run("terminal.peek", { terminal: k.address }); })
       .children(lines.map((l) => div().self_start().mt(-4).w(9).h(15).mr(4).flex_none()
@@ -395,13 +407,15 @@ export default class Spaces extends View {
   }
 
   // One tab under its space (the tab bar no longer shows them): click to show it, right-click for its menu.
-  tabRow(w, c, t) {
+  // スペースのアイコンから下りる縦線の右に、タブの形のアイコンと名前を並べ、スペースの配下だと分かるようにする。
+  // last：スペースの最後のタブ（縦線をこの行の真ん中で止める）。アイコンは AI の L 字の線と同じアクセント色
+  tabRow(w, c, t, last) {
     const lead = panes().find((p) => p.tab === c.id);
     const name = c.named ? c.name : lead?.program?.name ?? "Terminal";
     const on = w.active && c.active;
     return h_flex()
       .id(`tab-${c.id}`)
-      .pl(15)
+      .pl(31)
       .pr(8)
       .h(24)
       .flex_none()
@@ -411,7 +425,9 @@ export default class Spaces extends View {
       .text_size(12.5)
       .text_color(on ? t.foreground : t.muted)
       .relative()
-      .when(on, (el) => el.child(dot(t)))
+      .children(branch(t, last))
+      .when(on, (el) => el.bg(picked(t.accent)))
+      .child(svg("spaces-cards-icons/tab-window.svg").size(13).flex_none().text_color(on || !/^#[0-9a-f]{6}/i.test(t.accent) ? t.accent : t.accent.slice(0, 7) + "99"))
       .cursor_pointer()
       .hover((s) => s.bg(t.hover))
       .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); if (e.click_count === 2) run("tab.rename", { id: c.id }); })
@@ -425,14 +441,20 @@ export default class Spaces extends View {
   }
 
   // A space's tabs, each followed by its agents and their sub-agents, one step further in.
-  agentRows(w, t) {
-    return this.tabGroups(w).flatMap(({ tab, agents }) => [
-      ...(tab ? [this.tabRow(w, tab, t)] : []),
-      ...agents.flatMap((a, i) => [
-        this.agentRow(a, tab, t, 33, tab ? (i === agents.length - 1 ? "└" : "├") : null),
-        ...this.tree(this.all, a.address).map((s) => this.subRow(s.t, s.lines, t, 40)),
-      ]),
-    ]);
+  agentRows(r, t) {
+    const { w } = r;
+    const groups = this.tabGroups(w);
+    const lastTab = groups.findLastIndex((g) => g.tab);
+    return groups.flatMap(({ tab, agents }, n) => {
+      const through = n < lastTab;
+      return [
+        ...(tab ? [this.tabRow(w, tab, t, n === lastTab)] : []),
+        ...agents.flatMap((a, i) => [
+          this.agentRow(a, tab, t, 51, tab ? (i === agents.length - 1 ? "└" : "├") : null, through),
+          ...this.tree(this.all, a.address).map((s) => this.subRow(s.t, s.lines, t, 58, through)),
+        ]),
+      ];
+    });
   }
 
   checkNew(cx) {
@@ -672,7 +694,7 @@ export default class Spaces extends View {
     this.agentOrder = rows.flatMap((r) => this.tabGroups(r.w).flatMap((g) => g.agents));
     setAgentOrder(this.agentOrder.map((a) => a.address));
     const draw = (r) => (collapsed ? this.compact(r, t) : v_flex().flex_none().rounded(8)
-      .when(r.w.active, (el) => el.bg(picked(t.accent))).child(this.row(r, t)).children(this.agentRows(r.w, t)));
+      .when(r.w.active, (el) => el.bg(picked(t.accent))).child(this.row(r, t)).children(this.agentRows(r, t)));
     const remote = [...new Set([...rows.map(r => r.w.machine).filter(Boolean), ...this.machines.map(m => m.name), ...Object.keys(this.reconnecting)])].sort();
     const loading = m => {
       const layout = machines().find(k => k.name === m)?.layout;
@@ -753,12 +775,17 @@ export default class Spaces extends View {
       .map(files(g.untracked, "untracked", t.dim));
   }
 
+  // スペースの色：Cmd+P（repo-launcher）で決めたタイルの色、無ければ自動で振った色
+  tint({ w, at, g }, t) {
+    const color = (shared("space.colors") ?? {})[w.id] ?? "ansi6";
+    const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color]);
+    const tile = launcherTile(g, at, w.folder);
+    return { tile, bg: tile.color ?? fill };
+  }
+
   row({ w, i, at, g, tree }, t) {
     const on = w.active;
     const fromIndex = this.pressed === null ? -1 : spaces().findIndex(s => s.id === this.pressed);
-    const colors = shared("space.colors") ?? {};
-    const color = colors[w.id] ?? "ansi6";
-    const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color]);
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
@@ -801,24 +828,24 @@ export default class Spaces extends View {
       .on_mouse_down("right", () => this.menu(w))
       .child(
         h_flex()
-          .gap(9)
+          .gap(8)
           .items_center()
           .when(Boolean(tree), el => el.pl(22).child(svg("mods/workspace-chrome/branch.svg").size(13).text_color(t.dim)))
           .when(!tree, el => {
-            const tile = launcherTile(g, at, w.folder);
-            const bg = tile.color ?? fill;
+            const { tile, bg } = this.tint({ w, at, g }, t);
             // Publish each space's tile color so pane-cards paints its tiles the same.
             const shown = shared("space.tileBg") ?? {};
             if (shown[w.id] !== bg) setShared("space.tileBg", { ...shown, [w.id]: bg });
-            return el.child(h_flex().size(28).flex_none().rounded(8).relative().children(gloss(bg, 28, 8)).items_center().justify_center()
-              .text_size(tile.emoji ? 16 : 13).font_bold().text_color(tile.ink ?? (lightness(bg) > 70 ? "#1a1a1a" : "#ffffff"))
-              // Emoji ink sits ~1px left and ~0.5px high of its text box (measured), so nudge it to the tile's center.
-              .child(tile.emoji?.endsWith(".svg") ? svg(tile.emoji).size(16).text_color(tile.ink ?? (lightness(bg) > 70 ? "#1a1a1a" : "#ffffff"))
-                : tile.emoji ? div().ml(2).mt(1).child(tile.emoji) : ([...w.name][0]?.toUpperCase() ?? "?")));
+            // スペースの色のつやのあるタイルに、線のアイコン（Cmd+P の絵文字があればそれ）
+            const fg = tile.ink ?? (lightness(bg) > 70 ? "#1a1a1a" : "#ffffff");
+            return el.child(h_flex().size(TILE).flex_none().rounded(7).relative().children(gloss(bg, TILE, 7)).items_center().justify_center()
+              .child(tile.emoji?.endsWith(".svg") ? svg(tile.emoji).size(15).text_color(fg)
+                : tile.emoji ? div().ml(2).mt(1).text_size(14).child(tile.emoji)
+                : svg("spaces-cards-icons/repo-folder-thin.svg").size(15).text_color(fg)));
           })
-          .child(v_flex().flex_1().min_w(0)
-            .child(div().truncate().text_size(14).line_height("17px").font_semibold().text_color(t.foreground).child(cap(w.name)))
-            .when(Boolean(g), (el) => el.child(this.gitTail(g, tree, w.name, t)))),
+          .child(div().flex_initial().min_w(48).truncate().text_size(13.5).font_medium().text_color(t.foreground).child(cap(w.name)))
+          .when(Boolean(g), (el) => el.child(h_flex().flex_1().min_w(0).justify_end().child(this.gitTail(g, tree, w.name, t))))
+          .when(!g, (el) => el.child(div().flex_1())),
       );
   }
 
