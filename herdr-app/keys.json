@@ -30,6 +30,7 @@
     "cmd-shift-r": "mod.open:checksheet-review",
     "cmd-e": "mod.open:wtr-desk",
     "cmd-,": "app.settings",
+    "cmd-alt-,": "mod.open:look-settings",
     "cmd-d": "pane.split:right",
     "cmd-shift-d": "pane.split:down",
     "cmd-shift-w": "tab.close",
