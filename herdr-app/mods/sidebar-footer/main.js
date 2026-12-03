@@ -1,7 +1,7 @@
 // workspace-chrome（herdr同梱）のfooterを複製。Settingsはアイコンだけにし、Add machineは外した。
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { theme, run, updates, exec, appHome, watchFolder, layout, spaces, agents } from "herdr";
+import { theme, run, updates, exec, appHome, watchFolder, layout, spaces, agents, props } from "herdr";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -58,7 +58,8 @@ export default class SidebarFooter extends View {
     const needs = list.filter(a => a.status === "blocked").length;
     const label = (icon, text) => h_flex().gap(5).flex_none().items_center().child(svg(`mods/workspace-chrome/${icon}.svg`).size(12)).child(text);
     return h_flex().flex_1().min_w(0).overflow_hidden().ml(8).gap(10).items_center().text_size(11.8).text_color(t.muted)
-      .child(label(space?.machine ? "server" : "monitor", space?.machine ?? "This computer"))
+      // レイアウトのpropsでhide_machineが付いていれば、マシン名（This computer）を出さない。
+      .when(!props()?.hide_machine, el => el.child(label(space?.machine ? "server" : "monitor", space?.machine ?? "This computer")))
       .child(h_flex().gap(5).flex_none().items_center().child(div().size(6).rounded(3).bg(t.dim)).child(`${list.length} agents`)
         .when(needs > 0, el => el.child(div().text_color(t.blocked).child(`· ${needs} needs you`))));
   }
