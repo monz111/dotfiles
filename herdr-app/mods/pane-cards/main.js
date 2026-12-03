@@ -62,7 +62,7 @@ const pill = (base, size, r) => {
 };
 
 import { h_flex } from "gpui-base";
-import { panes, props, run, theme, home, spaces, shared, setShared, terminals, layout } from "herdr";
+import { panes, props, run, theme, home, spaces, shared, setShared, terminals, layout, exec } from "herdr";
 
 // このmodをペインのヘッダーに使うブロックの色 "colors": {"pane_header": ...} と、ペインの角丸・ヘッダーの位置を返す（最初のブロックのもの）。
 // ヘッダー設定に書いた独自のキーはlayout()に出てこないため、色はブロックのcolorsに置く。
@@ -94,7 +94,26 @@ function folder(cwd) {
 }
 
 export default class Pane extends View {
-  init() { this.hovered = false; }
+  init() { this.hovered = false; this.git = {}; }
+
+  // Claude Code（Screen・Chat）のペインには p.branch が来ないので、フォルダのブランチを git で調べる。
+  // shortcut: 10秒ごとに調べ直す。ブランチを切り替えてから最大10秒は古い名前のまま
+  branch(p, machine, cx) {
+    if (p.branch) return p.branch;
+    if (!p.cwd) return null;
+    const key = `${machine ?? ""}:${p.cwd}`, c = this.git[key];
+    if (!c || (!c.busy && Date.now() - c.at > 10000)) {
+      this.git[key] = { name: c?.name ?? null, at: Date.now(), busy: true };
+      cx.spawn(async (cx) => {
+        const r = await exec("git", ["-C", p.cwd, "branch", "--show-current"], { on: machine, timeout: 5000 }).catch(() => null);
+        const name = r?.code === 0 ? r.stdout.trim() || null : null;
+        const changed = this.git[key]?.name !== name;
+        this.git[key] = { name, at: Date.now(), busy: false };
+        if (changed) cx.notify();
+      });
+    }
+    return this.git[key].name;
+  }
 
   // ペインの幅を shared("pane.widths") に書く（pane-size mod が境界を動かすときに読む。ペインの幅を読むAPIがないため）。
   // 見出しはペインと同じ幅で描かれる。setShared はすべての mod を描き直すので、変わったときだけ、まとめて少し遅らせて書く
@@ -174,6 +193,7 @@ export default class Pane extends View {
     // Codee3-style header: a colored tile with the program's icon, then name over folder.
     const space = spaces().find((s) => s.tabs.some((tab) => tab.id === p.tab));
     const paint = headerPaint(layout());
+    const branch = this.branch(p, space?.machine ?? null, cx);
     const tile = p.program?.agent ? shared("space.tileBg")?.[space?.id] ?? tint(space?.name || name) : t.raised;
     return h_flex()
       .id(`pane-head-${pane}`)
@@ -193,7 +213,11 @@ export default class Pane extends View {
       .child(h_flex().size(24).flex_none().rounded(7).relative().children(gloss(tile, 24, 7)).items_center().justify_center()
         .child(icon(p.program, 14, "#ffffff") ?? div().text_size(11).font_bold().text_color("#ffffff").child([...name][0]?.toUpperCase() ?? "?")))
       .child(div().flex_1().min_w(0).flex().flex_col()
-        .child(div().truncate().text_size(15).line_height("18px").font_semibold().text_color(t.foreground).child(name))
+        // タイトルの右にブランチ名（紫）。狭いときはブランチ名を先に「…」で縮める
+        .child(h_flex().min_w(0).gap(8).items_center()
+          .child(div().flex_shrink_0().max_w_full().truncate().text_size(15).line_height("18px").font_semibold().text_color(t.foreground).child(name))
+          .when(Boolean(branch), (e) => e.child(h_flex().min_w(0).gap(3).items_center().text_size(11).text_color("#b48ef7")
+            .child(svg("mods/workspace-chrome/branch.svg").size(11).flex_none()).child(div().min_w(0).truncate().child(branch)))))
         .child(div().truncate().line_height("13px").text_size(10.5).text_color(t.dim).child(folder(p.cwd))))
       .when(st === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
       .when(st === "blocked", el => el.child(h_flex().flex_none().relative().h(16).px(6).rounded(7).items_center().children(pill(NEEDS, 16, 7)).child(div().text_size(10).font_semibold().text_color("#ffffff").child("Needs You"))))

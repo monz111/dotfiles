@@ -749,15 +749,15 @@ export default class Spaces extends View {
     });
   }
 
-  // The second line: "herdr \u00b7 main \u21912 \u21931", then changed files by kind. The repo goes when
-  // the name already says it; the branch is always there.
+  // Right of the name: branch icon, "herdr \u21912 \u21931", then changed files by kind. The repo goes when
+  // the name already says it.
   gitTail(g, tree, name, t) {
     const repo = tree || g.name.toLowerCase() === name.toLowerCase() ? "" : g.name;
-    const where = [repo, g.branch ?? "detached"].filter(Boolean).join(" \u00b7 ");
     const count = (n, sign, color) => (el) => el.when(n > 0, (el) => el.child(div().flex_none().text_color(color).child(`${sign}${n}`)));
     // Changed files: an icon in place of the sign.
     const files = (n, icon, color) => (el) => el.when(n > 0, (el) => el.child(h_flex().flex_none().gap(2).items_center().text_color(color)
       .child(svg(`spaces-cards-icons/sign-${icon}.svg`).size(12).flex_none()).child(String(n))));
+    // ブランチ名は出さずアイコンだけ（名前はペインのヘッダーに出す）
     return h_flex()
       .min_w(0)
       .gap(5)
@@ -765,8 +765,9 @@ export default class Spaces extends View {
       .text_size(11.5)
       .text_color(t.dim)
       .line_height("14px")
-      .child(svg("mods/workspace-chrome/branch.svg").size(11).flex_none().mr(-2))
-      .child(div().min_w(0).truncate().child(where))
+      // 負の余白（mr(-2)）を付けると、この行の幅が数字の分だけ狭く計算され、変更数が右の余白にはみ出す
+      .child(svg("mods/workspace-chrome/branch.svg").size(11).flex_none())
+      .when(Boolean(repo), (el) => el.child(div().min_w(0).truncate().child(repo)))
       .map(count(g.ahead, "\u2191", t.ansi2))
       .map(count(g.behind, "\u2193", t.ansi1))
       .map(files(g.modified, "modified", t.ansi3))

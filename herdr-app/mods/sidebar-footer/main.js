@@ -1,7 +1,7 @@
 // workspace-chrome（herdr同梱）のfooterを複製。Settingsはアイコンだけにし、Add machineは外した。
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { theme, run, updates, exec, appHome, watchFolder, layout } from "herdr";
+import { theme, run, updates, exec, appHome, watchFolder, layout, spaces, agents } from "herdr";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -11,6 +11,8 @@ function find(node, id) {
   }
   return null;
 }
+
+const hasMod = (node, mod) => node?.content?.mod === mod || (node?.children ?? []).some(c => hasMod(c, mod));
 
 export default class SidebarFooter extends View {
   // mods/ の中のシンボリックリンクの mod は、herdr がリンクの先の保存に気づかず読み込み直さない。
@@ -39,10 +41,25 @@ export default class SidebarFooter extends View {
     const ready = div().size(5).rounded_full().bg(t.accent).absolute().top(2).right(2);
     // レイアウトがこのブロックに色（"colors": {"chrome": …}）を付けたらそれで塗る。modのtheme()にはブロックの色が入らないため。
     const bar = find(layout(), "sidebar-footer")?.colors?.chrome ?? t.chrome;
+    const narrow = (find(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
     return h_flex().size_full().bg(bar).border_t(1).border_color(t.border).px(8).items_center()
       .child(h_flex().id("settings").relative().size(22).justify_center().items_center().rounded(5).tooltip("Settings")
         .text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer()
         .on_click(() => run("app.settings")).child(svg("mods/workspace-chrome/settings.svg").size(13))
-        .when(Boolean(updates().app.ready), el => el.child(ready)));
+        .when(Boolean(updates().app.ready), el => el.child(ready)))
+      // status-barにあったマシンとエージェント数をここへ移した（ブランチ名はペインのヘッダーに出す）。サイドバーを細く畳んだときは出さない。
+      // workspace-statusを置いたレイアウトでは同じ表示が下に出るので重ねない。
+      .when(!narrow && !hasMod(layout(), "workspace-status"), el => el.child(this.status(t)));
+  }
+
+  status(t) {
+    const space = spaces().find(s => s.active);
+    const list = agents();
+    const needs = list.filter(a => a.status === "blocked").length;
+    const label = (icon, text) => h_flex().gap(5).flex_none().items_center().child(svg(`mods/workspace-chrome/${icon}.svg`).size(12)).child(text);
+    return h_flex().flex_1().min_w(0).overflow_hidden().ml(8).gap(10).items_center().text_size(11.8).text_color(t.muted)
+      .child(label(space?.machine ? "server" : "monitor", space?.machine ?? "This computer"))
+      .child(h_flex().gap(5).flex_none().items_center().child(div().size(6).rounded(3).bg(t.dim)).child(`${list.length} agents`)
+        .when(needs > 0, el => el.child(div().text_color(t.blocked).child(`· ${needs} needs you`))));
   }
 }
