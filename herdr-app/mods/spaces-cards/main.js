@@ -112,6 +112,9 @@ export function tone(t, status) {
   return t[status] ?? t.unknown;
 }
 
+// 選択中の行（スペース・タブ・AI）の背景：その色の不透明度を30%にする（#rrggbb と #rrggbbaa のどちらでも）
+const picked = (c) => (/^#[0-9a-f]{6}/i.test(c ?? "") ? c.slice(0, 7) + "4d" : c);
+
 // ---- Agents under their space (from agents-cards) ----
 
 // claude-chat's Chat pane shows a Claude Code terminal it took out of its pane (terminal.park), so the
@@ -327,33 +330,32 @@ export default class Spaces extends View {
   }
 
   // One agent under its space: icon, name, age (dots), state. Its icon sits under the space tile's center.
-  agentRow(a, tab, t) {
+  agentRow(a, tab, t, indent = 15) {
     const when = this.changed[a.address]?.at;
-    const idle = a.status === "idle" && !a.focused;
     return h_flex()
       .id(`ag-${a.address}`)
-      .pl(15)
+      .pl(indent)
       .pr(8)
       .h(24)
       .flex_none()
       .rounded(7)
       .items_center()
       .gap(7)
-      .when(a.focused, (el) => el.bg(t.raised ?? t.hover))
+      .when(a.focused, (el) => el.bg(picked(t.raised ?? t.hover)))
       .cursor_pointer()
       .hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => { cx.stop_propagation(); run("pane.focus", { pane: a.pane }); })
       .child(div().size(14).flex_none().flex().items_center().justify_center().child(agentIcon(a.program, 14, t.foreground) ?? div().size(6).rounded(3).bg(t.dim)))
-      .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(idle ? t.muted : t.foreground).child(cap(agentName(a, tab))))
+      .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(a.focused ? t.foreground : t.muted).child(cap(agentName(a, tab))))
       .when(Boolean(when), (el) => el.child(dots(duration(Date.now() - when), t.muted)))
       .child(h_flex().flex_none().items_center().child(agentStatus(t, a.status)));
   }
 
-  subRow(k, lines, t) {
+  subRow(k, lines, t, indent = 22) {
     const pic = agentIcon(k.program, 12, t.foreground);
     return h_flex()
       .id(`sub-${k.address}`)
-      .pl(22)
+      .pl(indent)
       .pr(8)
       .h(22)
       .flex_none()
@@ -370,12 +372,52 @@ export default class Spaces extends View {
       .child(agentStatus(t, kidStatus(k, this.listed)));
   }
 
-  // A space's agents and their sub-agents, as rows.
-  agentRows(id, t) {
-    const tabs = new Map(spaces().flatMap((s) => s.tabs).map((x) => [x.id, x]));
-    return (this.bySpace.get(id) ?? []).flatMap((a) => [
-      this.agentRow(a, tabs.get(a.tab), t),
-      ...this.tree(this.all, a.address).map((s) => this.subRow(s.t, s.lines, t)),
+  // A space's tabs in tab order, each with its agents; agents whose tab isn't listed go last.
+  tabGroups(w) {
+    const list = this.bySpace.get(w.id) ?? [];
+    const tabs = w.tabs ?? [];
+    const groups = tabs.map((c) => ({ tab: c, agents: list.filter((a) => a.tab === c.id) }));
+    const rest = list.filter((a) => !tabs.some((c) => c.id === a.tab));
+    return rest.length ? [...groups, { tab: null, agents: rest }] : groups;
+  }
+
+  // One tab under its space (the tab bar no longer shows them): click to show it, right-click for its menu.
+  tabRow(w, c, t) {
+    const lead = panes().find((p) => p.tab === c.id);
+    const name = c.named ? c.name : lead?.program?.name ?? "Terminal";
+    const on = w.active && c.active;
+    return h_flex()
+      .id(`tab-${c.id}`)
+      .pl(15)
+      .pr(8)
+      .h(24)
+      .flex_none()
+      .rounded(7)
+      .items_center()
+      .gap(7)
+      .text_size(12.5)
+      .text_color(on ? t.foreground : t.muted)
+      .when(on, (el) => el.bg(picked(t.raised ?? t.hover)))
+      .cursor_pointer()
+      .hover((s) => s.bg(t.hover))
+      .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); if (e.click_count === 2) run("tab.rename", { id: c.id }); })
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        if (!w.active) run("space.select", { id: w.id });
+        run("tab.select", { id: c.id });
+      })
+      .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: w.id } } }); })
+      .child(div().flex_1().min_w(0).truncate().child(c.zoomed ? `${name} Z` : name));
+  }
+
+  // A space's tabs, each followed by its agents and their sub-agents, one step further in.
+  agentRows(w, t) {
+    return this.tabGroups(w).flatMap(({ tab, agents }) => [
+      ...(tab ? [this.tabRow(w, tab, t)] : []),
+      ...agents.flatMap((a) => [
+        this.agentRow(a, tab, t, 33),
+        ...this.tree(this.all, a.address).map((s) => this.subRow(s.t, s.lines, t, 40)),
+      ]),
     ]);
   }
 
@@ -613,9 +655,9 @@ export default class Spaces extends View {
   grouped(t, collapsed) {
     const rows = this.ordered();
     // Herdr's agent order (its own agent.next/prev, the status bar) follows the list as shown: spaces in order.
-    this.agentOrder = rows.flatMap((r) => this.bySpace.get(r.w.id) ?? []);
+    this.agentOrder = rows.flatMap((r) => this.tabGroups(r.w).flatMap((g) => g.agents));
     setAgentOrder(this.agentOrder.map((a) => a.address));
-    const draw = (r) => (collapsed ? this.compact(r, t) : v_flex().flex_none().child(this.row(r, t)).children(this.agentRows(r.w.id, t)));
+    const draw = (r) => (collapsed ? this.compact(r, t) : v_flex().flex_none().child(this.row(r, t)).children(this.agentRows(r.w, t)));
     const remote = [...new Set([...rows.map(r => r.w.machine).filter(Boolean), ...this.machines.map(m => m.name), ...Object.keys(this.reconnecting)])].sort();
     const loading = m => {
       const layout = machines().find(k => k.name === m)?.layout;
@@ -710,7 +752,7 @@ export default class Spaces extends View {
       .flex_none()
       .justify_center()
       .rounded(8)
-      .when(on, (el) => el.bg(t.selected))
+      .when(on, (el) => el.bg(picked(t.selected)))
       .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
       .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
       .when(this.pressed !== null && this.over === w.id && this.pressed !== w.id, (el) => el.child(
@@ -774,7 +816,7 @@ export default class Spaces extends View {
       .rounded(6)
       .justify_center()
       .items_center()
-      .when(w.active, (el) => el.bg(t.selected))
+      .when(w.active, (el) => el.bg(picked(t.selected)))
       .when(!w.active, (el) => el.hover((s) => s.bg(t.hover)))
       .on_click(() => run("space.select", { id: w.id }))
       .child(div().text_color(w.active ? t.foreground : t.muted).child(String(i + 1)))

@@ -1,7 +1,16 @@
 // workspace-chrome（herdr同梱）のfooterを複製。Settingsはアイコンだけにし、Add machineは外した。
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { theme, run, updates, exec, appHome, watchFolder } from "herdr";
+import { theme, run, updates, exec, appHome, watchFolder, layout } from "herdr";
+
+function find(node, id) {
+  if (node?.id === id) return node;
+  for (const child of node?.children ?? []) {
+    const found = find(child, id);
+    if (found) return found;
+  }
+  return null;
+}
 
 export default class SidebarFooter extends View {
   // mods/ の中のシンボリックリンクの mod は、herdr がリンクの先の保存に気づかず読み込み直さない。
@@ -27,11 +36,13 @@ export default class SidebarFooter extends View {
 
   render() {
     const t = theme();
-    const ready = div().size(6).rounded_full().bg(t.accent).absolute().top(5).right(6);
-    return h_flex().size_full().bg(t.chrome).border_t(1).border_color(t.border).px(8).items_center()
-      .child(h_flex().id("settings").relative().size(28).justify_center().items_center().rounded(8).tooltip("Settings")
+    const ready = div().size(5).rounded_full().bg(t.accent).absolute().top(2).right(2);
+    // レイアウトがこのブロックに色（"colors": {"chrome": …}）を付けたらそれで塗る。modのtheme()にはブロックの色が入らないため。
+    const bar = find(layout(), "sidebar-footer")?.colors?.chrome ?? t.chrome;
+    return h_flex().size_full().bg(bar).border_t(1).border_color(t.border).px(8).items_center()
+      .child(h_flex().id("settings").relative().size(22).justify_center().items_center().rounded(5).tooltip("Settings")
         .text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer()
-        .on_click(() => run("app.settings")).child(svg("mods/workspace-chrome/settings.svg").size(14))
+        .on_click(() => run("app.settings")).child(svg("mods/workspace-chrome/settings.svg").size(13))
         .when(Boolean(updates().app.ready), el => el.child(ready)));
   }
 }

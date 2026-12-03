@@ -62,7 +62,21 @@ const pill = (base, size, r) => {
 };
 
 import { h_flex } from "gpui-base";
-import { panes, props, run, theme, home, spaces, shared, setShared, terminals } from "herdr";
+import { panes, props, run, theme, home, spaces, shared, setShared, terminals, layout } from "herdr";
+
+// このmodをペインのヘッダーに使うブロックの色 "colors": {"pane_header": ...} と、ペインの角丸・ヘッダーの位置を返す（最初のブロックのもの）。
+// ヘッダー設定に書いた独自のキーはlayout()に出てこないため、色はブロックのcolorsに置く。
+function headerPaint(node) {
+  const pane = node?.content?.pane;
+  if (pane?.header?.content?.mod === "pane-cards" && node.colors?.pane_header) {
+    return { bg: node.colors.pane_header, radius: pane.radius ?? 0, bottom: pane.header.position === "bottom" };
+  }
+  for (const child of node?.children ?? []) {
+    const found = headerPaint(child);
+    if (found) return found;
+  }
+  return null;
+}
 
 // Fallback when spaces-cards hasn't published a tile color: same palette and hash as agents-cards.
 const TILES = ["#3b82f6", "#22c55e", "#f97316", "#a855f7", "#14b8a6", "#ec4899", "#eab308"];
@@ -159,6 +173,7 @@ export default class Pane extends View {
     const pane = p.pane;
     // Codee3-style header: a colored tile with the program's icon, then name over folder.
     const space = spaces().find((s) => s.tabs.some((tab) => tab.id === p.tab));
+    const paint = headerPaint(layout());
     const tile = p.program?.agent ? shared("space.tileBg")?.[space?.id] ?? tint(space?.name || name) : t.raised;
     return h_flex()
       .id(`pane-head-${pane}`)
@@ -168,8 +183,9 @@ export default class Pane extends View {
       .items_center()
       // 透けるレイアウト（背景が #rrggbbaa）では塗らない。半透明の色は重ねると濃さが足されて、ペインの枠の上に塗ると不透明になる
       .when(!/^#[0-9a-f]{8}$/i.test(t.background || ""), (e) => e.bg(t.surface))
-      .border_b(1)
-      .border_color(t.border)
+      // ペインの角丸に合わせて、枠側の2つの角を丸める（四角のままだと色が角から飛び出す）。色で区切るので区切り線は引かない
+      .when(Boolean(paint), (e) => (paint.bottom ? e.rounded_b(paint.radius) : e.rounded_t(paint.radius)).bg(paint.bg))
+      .when(!paint, (e) => e.border_b(1).border_color(t.border))
       .text_size(12)
       .on_hover((hovered, cx) => { this.hovered = hovered; cx.notify(); })
       .on_size_change((size, cx) => this.reportWidth(pane, size.width, cx))
