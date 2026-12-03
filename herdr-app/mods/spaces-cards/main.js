@@ -112,8 +112,8 @@ export function tone(t, status) {
   return t[status] ?? t.unknown;
 }
 
-// 選択中のスペースの背景：テーマのアクセント色（青）を不透明度30%で。selected・raised は暗く、30%では透ける背景に埋もれるため
-const picked = (c) => (/^#[0-9a-f]{6}/i.test(c ?? "") ? c.slice(0, 7) + "4d" : c);
+// 選択中のスペースの背景：テーマのアクセント色（青）を不透明度15%で。selected・raised は暗く、透ける背景に埋もれるため
+const picked = (c) => (/^#[0-9a-f]{6}/i.test(c ?? "") ? c.slice(0, 7) + "26" : c);
 // 選択中のタブ・AI の印：行の左端の細いアクセント色の線。背景で塗ると、スペースの塊の中に角丸の段差ができて凸凹に見えるため
 const mark = (t) => div().absolute().left(4).top(6).bottom(6).w(2).rounded(1).bg(t.accent);
 // 表示中のタブの印：行の左の小さなアクセント色の丸（行の高さ 24px の真ん中）
