@@ -116,6 +116,8 @@ export function tone(t, status) {
 const picked = (c) => (/^#[0-9a-f]{6}/i.test(c ?? "") ? c.slice(0, 7) + "4d" : c);
 // 選択中のタブ・AI の印：行の左端の細いアクセント色の線。背景で塗ると、スペースの塊の中に角丸の段差ができて凸凹に見えるため
 const mark = (t) => div().absolute().left(4).top(6).bottom(6).w(2).rounded(1).bg(t.accent);
+// 表示中のタブの印：行の左の小さなアクセント色の丸（行の高さ 24px の真ん中）
+const dot = (t) => div().absolute().left(4).top(9).size(6).rounded(3).bg(t.accent);
 
 // ---- Agents under their space (from agents-cards) ----
 
@@ -332,7 +334,9 @@ export default class Spaces extends View {
   }
 
   // One agent under its space: icon, name, age (dots), state. Its icon sits under the space tile's center.
-  agentRow(a, tab, t, indent = 15) {
+  // line：タブの下に並べるときの枝（"├" か "└"）。タブの文字の下から AI のアイコンへ L 字の線を引き、どのタブの AI かを示す。
+  // フォーカス中はその線をアクセント色にする（左端の線の代わり）
+  agentRow(a, tab, t, indent = 15, line = null) {
     const when = this.changed[a.address]?.at;
     return h_flex()
       .id(`ag-${a.address}`)
@@ -344,7 +348,13 @@ export default class Spaces extends View {
       .items_center()
       .gap(7)
       .relative()
-      .when(a.focused, (el) => el.child(mark(t)))
+      .when(Boolean(line), (el) => {
+        const c = a.focused ? t.accent : t.input;
+        return el
+          .when(line === "├", (el) => el.child(div().absolute().left(18).top(0).bottom(0).border_l(1.5).border_color(c)))
+          .child(div().absolute().left(18).top(-4).h(16).w(10).border_l(1.5).border_b(1.5).rounded_bl(5).border_color(c));
+      })
+      .when(a.focused && !line, (el) => el.child(mark(t)))
       .cursor_pointer()
       .hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => { cx.stop_propagation(); run("pane.focus", { pane: a.pane }); })
@@ -401,7 +411,7 @@ export default class Spaces extends View {
       .text_size(12.5)
       .text_color(on ? t.foreground : t.muted)
       .relative()
-      .when(on, (el) => el.child(mark(t)))
+      .when(on, (el) => el.child(dot(t)))
       .cursor_pointer()
       .hover((s) => s.bg(t.hover))
       .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); if (e.click_count === 2) run("tab.rename", { id: c.id }); })
@@ -418,8 +428,8 @@ export default class Spaces extends View {
   agentRows(w, t) {
     return this.tabGroups(w).flatMap(({ tab, agents }) => [
       ...(tab ? [this.tabRow(w, tab, t)] : []),
-      ...agents.flatMap((a) => [
-        this.agentRow(a, tab, t, 33),
+      ...agents.flatMap((a, i) => [
+        this.agentRow(a, tab, t, 33, tab ? (i === agents.length - 1 ? "└" : "├") : null),
         ...this.tree(this.all, a.address).map((s) => this.subRow(s.t, s.lines, t, 40)),
       ]),
     ]);
