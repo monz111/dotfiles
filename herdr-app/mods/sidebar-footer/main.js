@@ -60,7 +60,8 @@ export default class SidebarFooter extends View {
     return h_flex().flex_1().min_w(0).overflow_hidden().ml(8).gap(10).items_center().text_size(11.8).text_color(t.muted)
       // レイアウトのpropsでhide_machineが付いていれば、マシン名（This computer）を出さない。
       .when(!props()?.hide_machine, el => el.child(label(space?.machine ? "server" : "monitor", space?.machine ?? "This computer")))
-      .child(h_flex().gap(5).flex_none().items_center().child(div().size(6).rounded(3).bg(t.dim)).child(`${list.length} agents`)
+      // エージェント数は右端に寄せる。
+      .child(h_flex().ml_auto().gap(5).flex_none().items_center().child(div().size(6).rounded(3).bg(t.dim)).child(`${list.length} agents`)
         .when(needs > 0, el => el.child(div().text_color(t.blocked).child(`· ${needs} needs you`))));
   }
 }
