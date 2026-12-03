@@ -112,8 +112,10 @@ export function tone(t, status) {
   return t[status] ?? t.unknown;
 }
 
-// 選択中の行（スペース・タブ・AI）の背景：その色の不透明度を30%にする（#rrggbb と #rrggbbaa のどちらでも）
+// 選択中のスペースの背景：テーマのアクセント色（青）を不透明度30%で。selected・raised は暗く、30%では透ける背景に埋もれるため
 const picked = (c) => (/^#[0-9a-f]{6}/i.test(c ?? "") ? c.slice(0, 7) + "4d" : c);
+// 選択中のタブ・AI の印：行の左端の細いアクセント色の線。背景で塗ると、スペースの塊の中に角丸の段差ができて凸凹に見えるため
+const mark = (t) => div().absolute().left(4).top(6).bottom(6).w(2).rounded(1).bg(t.accent);
 
 // ---- Agents under their space (from agents-cards) ----
 
@@ -341,7 +343,8 @@ export default class Spaces extends View {
       .rounded(7)
       .items_center()
       .gap(7)
-      .when(a.focused, (el) => el.bg(picked(t.raised ?? t.hover)))
+      .relative()
+      .when(a.focused, (el) => el.child(mark(t)))
       .cursor_pointer()
       .hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => { cx.stop_propagation(); run("pane.focus", { pane: a.pane }); })
@@ -397,7 +400,8 @@ export default class Spaces extends View {
       .gap(7)
       .text_size(12.5)
       .text_color(on ? t.foreground : t.muted)
-      .when(on, (el) => el.bg(picked(t.raised ?? t.hover)))
+      .relative()
+      .when(on, (el) => el.child(mark(t)))
       .cursor_pointer()
       .hover((s) => s.bg(t.hover))
       .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); if (e.click_count === 2) run("tab.rename", { id: c.id }); })
@@ -657,7 +661,8 @@ export default class Spaces extends View {
     // Herdr's agent order (its own agent.next/prev, the status bar) follows the list as shown: spaces in order.
     this.agentOrder = rows.flatMap((r) => this.tabGroups(r.w).flatMap((g) => g.agents));
     setAgentOrder(this.agentOrder.map((a) => a.address));
-    const draw = (r) => (collapsed ? this.compact(r, t) : v_flex().flex_none().child(this.row(r, t)).children(this.agentRows(r.w, t)));
+    const draw = (r) => (collapsed ? this.compact(r, t) : v_flex().flex_none().rounded(8)
+      .when(r.w.active, (el) => el.bg(picked(t.accent))).child(this.row(r, t)).children(this.agentRows(r.w, t)));
     const remote = [...new Set([...rows.map(r => r.w.machine).filter(Boolean), ...this.machines.map(m => m.name), ...Object.keys(this.reconnecting)])].sort();
     const loading = m => {
       const layout = machines().find(k => k.name === m)?.layout;
@@ -752,7 +757,7 @@ export default class Spaces extends View {
       .flex_none()
       .justify_center()
       .rounded(8)
-      .when(on, (el) => el.bg(picked(t.selected)))
+      // 選択中は背景を塗らない：スペースとタブ・AI をまとめた塊（grouped の draw）を塗る
       .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
       .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
       .when(this.pressed !== null && this.over === w.id && this.pressed !== w.id, (el) => el.child(
@@ -816,7 +821,7 @@ export default class Spaces extends View {
       .rounded(6)
       .justify_center()
       .items_center()
-      .when(w.active, (el) => el.bg(picked(t.selected)))
+      .when(w.active, (el) => el.bg(picked(t.accent)))
       .when(!w.active, (el) => el.hover((s) => s.bg(t.hover)))
       .on_click(() => run("space.select", { id: w.id }))
       .child(div().text_color(w.active ? t.foreground : t.muted).child(String(i + 1)))
